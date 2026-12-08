@@ -173,13 +173,13 @@ async def send_variant(
         caption = f"{media.author} · {variant.label}"
         with path.open("rb") as handle:
             if kind == "image":
-                await query.bot.send_photo(chat_id, photo=handle, caption=caption[:1024])
+                await context.bot.send_photo(chat_id, photo=handle, caption=caption[:1024])
             elif kind == "audio":
-                await query.bot.send_audio(chat_id, audio=handle, caption=caption[:1024], filename=filename)
+                await context.bot.send_audio(chat_id, audio=handle, caption=caption[:1024], filename=filename)
             elif kind == "gif":
-                await query.bot.send_animation(chat_id, animation=handle, caption=caption[:1024], filename=filename)
+                await context.bot.send_animation(chat_id, animation=handle, caption=caption[:1024], filename=filename)
             else:
-                await query.bot.send_video(
+                await context.bot.send_video(
                     chat_id,
                     video=handle,
                     caption=caption[:1024],
@@ -187,7 +187,7 @@ async def send_variant(
                     supports_streaming=True,
                 )
 
-        share_url = f"https://t.me/share/url?url=https://t.me/{query.bot.username}"
+        share_url = f"https://t.me/share/url?url=https://t.me/{context.bot.username}"
         markup = InlineKeyboardMarkup(
             [[InlineKeyboardButton(tr(context, "share"), url=share_url)]]
         )
@@ -239,7 +239,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.edit_message_text(tr(context, "unavailable"))
         return
 
-    await query.bot.send_chat_action(query.message.chat_id, ChatAction.UPLOAD_VIDEO)
+    await context.bot.send_chat_action(query.message.chat_id, ChatAction.UPLOAD_VIDEO)
     await send_variant(query, context, media, item.variants[variant_index], item_index, query.message.chat_id)
 
 
