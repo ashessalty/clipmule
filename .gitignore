@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+tools/last_ajax.json
+tools/last_result.html
