@@ -8,6 +8,7 @@ from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
+from telegram.error import NetworkError, TimedOut
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -131,7 +132,10 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         await update.message.reply_text(tr(context, "rate_limited"))
         return
 
-    await update.message.chat.send_action(ChatAction.TYPING)
+    try:
+        await update.message.chat.send_action(ChatAction.TYPING)
+    except Exception:
+        pass  # typing indicator is cosmetic; never block the actual request
     try:
         media = await resolve_media(update.message.text)
     except ResolverError as exc:
@@ -171,23 +175,32 @@ async def send_variant(
 
         kind = media_item_kind(media, item_index)
         caption = f"{media.author} · {variant.label}"
-        with path.open("rb") as handle:
-            if kind == "image":
-                await context.bot.send_photo(chat_id, photo=handle, caption=caption[:1024])
-            elif kind == "audio":
-                await context.bot.send_audio(chat_id, audio=handle, caption=caption[:1024], filename=filename)
-            elif kind == "gif":
-                await context.bot.send_animation(chat_id, animation=handle, caption=caption[:1024], filename=filename)
-            else:
-                await context.bot.send_video(
-                    chat_id,
-                    video=handle,
-                    caption=caption[:1024],
-                    filename=filename,
-                    supports_streaming=True,
-                )
+        # Telegram's API can transiently fail through the host proxy; retry uploads.
+        for upload_attempt in range(3):
+            try:
+                with path.open("rb") as handle:
+                    if kind == "image":
+                        await context.bot.send_photo(chat_id, photo=handle, caption=caption[:1024])
+                    elif kind == "audio":
+                        await context.bot.send_audio(chat_id, audio=handle, caption=caption[:1024], filename=filename)
+                    elif kind == "gif":
+                        await context.bot.send_animation(chat_id, animation=handle, caption=caption[:1024], filename=filename)
+                    else:
+                        await context.bot.send_video(
+                            chat_id,
+                            video=handle,
+                            caption=caption[:1024],
+                            filename=filename,
+                            supports_streaming=True,
+                        )
+                break
+            except (NetworkError, TimedOut):
+                if upload_attempt < 2:
+                    await asyncio.sleep(1 + upload_attempt)
+                    continue
+                raise
 
-        share_url = f"https://t.me/share/url?url=https://t.me/{context.bot.username}"
+        share_url = f"https://t.me/share/url?url=https://t.me/{context.bot.username or 'clipmule_bot'}"
         markup = InlineKeyboardMarkup(
             [[InlineKeyboardButton(tr(context, "share"), url=share_url)]]
         )
@@ -239,7 +252,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.edit_message_text(tr(context, "unavailable"))
         return
 
-    await context.bot.send_chat_action(query.message.chat_id, ChatAction.UPLOAD_VIDEO)
+    try:
+        await context.bot.send_chat_action(query.message.chat_id, ChatAction.UPLOAD_VIDEO)
+    except Exception:
+        pass  # status indicator is cosmetic
     await send_variant(query, context, media, item.variants[variant_index], item_index, query.message.chat_id)
 
 

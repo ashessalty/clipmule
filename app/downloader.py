@@ -59,39 +59,52 @@ async def download_to_file(url: str, dest: Path, max_bytes: int | None = None) -
     limit = int((max_bytes or get_settings().max_download_mb) * 1024 * 1024)
     dest.parent.mkdir(parents=True, exist_ok=True)
     client: httpx.AsyncClient = get_client()
-    try:
-        async with client.stream("GET", url) as response:
-            if response.status_code >= 400:
-                raise ResolverError(UPSTREAM_ERROR, f"Media host returned {response.status_code}.")
-            final = str(response.url)
-            if not is_allowed_media_url(final):
-                raise ResolverError(UPSTREAM_ERROR, "Blocked: redirect left the allowed host list.")
-            declared = response.headers.get("content-length")
-            if declared and int(declared) > limit:
-                raise ResolverError(
-                    TOO_LARGE,
-                    f"File is too big for Telegram (limit {get_settings().max_download_mb:g} MB). Pick a lower quality.",
-                )
+    last_exc: Exception | None = None
 
-            total = 0
-            with dest.open("wb") as handle:
-                async for chunk in response.aiter_bytes(64 * 1024):
-                    total += len(chunk)
-                    if total > limit:
-                        raise ResolverError(
-                            TOO_LARGE,
-                            f"File is too big for Telegram (limit {get_settings().max_download_mb:g} MB). Pick a lower quality.",
-                        )
-                    handle.write(chunk)
-            if total == 0:
-                raise ResolverError(UPSTREAM_ERROR, "Media host returned an empty file.")
-            return dest
-    except ResolverError:
+    # The host's proxy occasionally drops TLS mid-stream; retry transient errors.
+    for attempt in range(3):
         dest.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        dest.unlink(missing_ok=True)
-        raise ResolverError(UPSTREAM_ERROR, "Couldn't download the media. Try another quality.") from exc
+        try:
+            async with client.stream("GET", url) as response:
+                if response.status_code >= 400:
+                    raise ResolverError(UPSTREAM_ERROR, f"Media host returned {response.status_code}.")
+                final = str(response.url)
+                if not is_allowed_media_url(final):
+                    raise ResolverError(UPSTREAM_ERROR, "Blocked: redirect left the allowed host list.")
+                declared = response.headers.get("content-length")
+                if declared and int(declared) > limit:
+                    raise ResolverError(
+                        TOO_LARGE,
+                        f"File is too big for Telegram (limit {get_settings().max_download_mb:g} MB). Pick a lower quality.",
+                    )
+
+                total = 0
+                with dest.open("wb") as handle:
+                    async for chunk in response.aiter_bytes(64 * 1024):
+                        total += len(chunk)
+                        if total > limit:
+                            raise ResolverError(
+                                TOO_LARGE,
+                                f"File is too big for Telegram (limit {get_settings().max_download_mb:g} MB). Pick a lower quality.",
+                            )
+                        handle.write(chunk)
+                if total == 0:
+                    raise ResolverError(UPSTREAM_ERROR, "Media host returned an empty file.")
+                return dest
+        except ResolverError:
+            dest.unlink(missing_ok=True)
+            raise
+        except (httpx.RequestError, OSError) as exc:
+            last_exc = exc
+            dest.unlink(missing_ok=True)
+            if attempt < 2:
+                await asyncio.sleep(0.8 * (attempt + 1))
+                continue
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise ResolverError(UPSTREAM_ERROR, "Couldn't download the media. Try another quality.") from exc
+
+    raise ResolverError(UPSTREAM_ERROR, "Couldn't reach the media host. Try again.") from last_exc
 
 
 async def mux_audio(video: Path, audio: Path, dest: Path) -> Path:
